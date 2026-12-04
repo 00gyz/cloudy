@@ -44,6 +44,10 @@ const (
 	anLyricY = 898 // the lyrics' top
 	anTextX  = 615 // where the top card's text starts
 	anLX     = 43  // where the analysis card's left column starts
+	// anLoudY and anLoudH are where the loudness row sits in the card, and
+	// how tall it is: the momentary meter and the graph beside it.
+	anLoudY = 324
+	anLoudH = 76
 )
 
 // anCols are where the composition, W wide, has its parts: how wide the
@@ -78,7 +82,13 @@ type anView struct {
 	loud, loudLin [300]float32
 	loudN, loudI  int
 	loudAt        time.Time
-	dr            float32
+	// The momentary meter: the reading to follow, the bar that follows it on
+	// every frame, and where it peaked.
+	lufsAt     time.Time
+	loudTarget float32
+	loudShown  float32
+	loudPeak   float32
+	dr         float32
 
 	// What the player measures besides, read five times a second, for the
 	// numbers to be read: the loudness, momentary and short-term, in LUFS,
@@ -332,7 +342,6 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 	}
 	if now.Sub(v.readAt) >= 200*time.Millisecond {
 		v.readAt = now
-		v.lufsM, v.lufsS, v.lufsOK = pl.AnalysisLoudness()
 		v.peak = pl.AnalysisPeak(0.3)
 		v.peakSong = max(v.peakSong, v.peak)
 		if v.peak >= anFull && now.Sub(v.clipAt) > 500*time.Millisecond {
@@ -344,6 +353,29 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 			v.key, v.keySure = keyOf(ch)
 		}
 	}
+	// The momentary loudness, thirty times a second: more often than the
+	// graph's tenth of a second, so that the meter up its left has something
+	// to follow on every frame.
+	if now.Sub(v.lufsAt) >= 33*time.Millisecond {
+		v.lufsAt = now
+		if m, st, ok := pl.AnalysisLoudness(); ok {
+			v.lufsOK, v.lufsM, v.lufsS = true, m, st
+			v.loudTarget = lufsShown(m)
+		} else {
+			v.lufsOK = false
+		}
+	}
+	// Its bar rises at once and falls slowly, on every frame.
+	k := 1 - float32(math.Exp(-float64(dt)*45))
+	if v.loudShown > v.loudTarget {
+		k = 1 - float32(math.Exp(-float64(dt)*9))
+	}
+	v.loudShown += (v.loudTarget - v.loudShown) * k
+	if v.loudShown > v.loudPeak {
+		v.loudPeak = v.loudShown
+	} else {
+		v.loudPeak = max(v.loudPeak-dt*0.12, v.loudShown)
+	}
 	if now.Sub(v.loudAt) >= 100*time.Millisecond {
 		v.loudAt = now
 		rms := float32(0)
@@ -352,7 +384,7 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		}
 		shown := (v.lvL + v.lvR) / 2
 		if v.lufsOK {
-			shown = lufsShown(v.lufsS)
+			shown = lufsShown(v.lufsM)
 		}
 		v.loud[v.loudI], v.loudLin[v.loudI] = shown, rms
 		v.loudI = (v.loudI + 1) % len(v.loud)
@@ -936,12 +968,24 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 	// The loudness of the last 30 s, short-term, in LUFS, and the song's
 	// as a whole, dashed; faint lines every 10 LU.
 	label(anLX, 300, "响度")
-	loudNote := "短期 LUFS · 近 30 秒"
+	loudNote := "瞬时 LUFS · 近 30 秒"
 	if v.songOK {
 		loudNote += fmt.Sprintf(" · 整首 %.1f", v.songLUFS)
 	}
 	note(lr, 302, loudNote)
-	lg := ui.Rect{X: r.X + S(anLX), Y: r.Y + S(324), W: S(anLW), H: S(68)}
+	// The momentary loudness as a meter up the graph's left, as tall as it: the
+	// bar follows what plays, and a line holds where it peaked.
+	const meterW = 8
+	mg := ui.Rect{X: r.X + S(anLX), Y: r.Y + S(anLoudY), W: S(meterW), H: S(anLoudH)}
+	p.Fill(mg, white.Alpha(0.07), S(3))
+	if up := mg.H * v.loudShown; up > 0 {
+		p.Fill(ui.Rect{X: mg.X, Y: mg.Y + mg.H - up, W: mg.W, H: up}, accent.Alpha(0.9), S(3))
+	}
+	if v.loudPeak > 0 {
+		py := mg.Y + mg.H*(1-v.loudPeak)
+		p.Fill(ui.Rect{X: mg.X - S(2), Y: py, W: mg.W + S(4), H: max(1, S(2))}, accent, 0)
+	}
+	lg := ui.Rect{X: r.X + S(anLX+meterW+8), Y: r.Y + S(anLoudY), W: S(anLW - meterW - 8), H: S(anLoudH)}
 	p.Fill(lg, white.Alpha(0.04), S(8))
 	pad := lg.H * 0.08
 	yOf := func(lv float32) float32 { return lg.Y + pad + (1-lv)*(lg.H-2*pad) }
@@ -1178,7 +1222,7 @@ func anHints(c *ui.Context, s, W float32) {
 	}
 	box("an-h-spec", anLX, 26, lw, 168, "立体声频谱：每根柱子是一段频率，向上是左声道、向下是右声道，横线是刚才的峰值，左边低音、右边高音")
 	box("an-h-gram", anLX, 204, lw, 84, "频谱瀑布：最近 6 秒的频谱从右往左流过，越亮越响，下面低音、上面高音")
-	box("an-h-loud", anLX, 294, lw, 100, "响度：最近 30 秒的短期响度（LUFS），虚线是整首歌的响度")
+	box("an-h-loud", anLX, 294, lw, 100, "响度：最近 30 秒的瞬时响度（LUFS），左边一条是当下的响度，虚线是整首歌的响度")
 	box("an-h-bpm", rc, 26, 150, 80, "速度：每分钟多少拍，从低音的节奏里估出来，圆点随拍子闪")
 	box("an-h-key", rc+165, 26, 150, 80, "调性：从各个音出现得多少推测的调；转调、无调性或鼓为主的音乐会不准")
 	for i, m := range anMeters {
