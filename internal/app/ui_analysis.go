@@ -1060,7 +1060,18 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 			d := S(7)
 			p.Fill(ui.Rect{X: r.X + S(x) + vw + S(4), Y: r.Y + S(y+4), W: d, H: d}, ui.Hex("#ff453a"), d/2)
 		}
-		p.RichText(r.X+S(x), r.Y+S(y+28), S(120), ui.Span{Text: rd.name, Size: small(11.5), Weight: 600, Color: white.Alpha(0.55)})
+		// The four the meters show as bars: the bar under the number, with air
+		// around it so that it is not read as an underline, and its name under
+		// the bar.
+		nameAt := float32(28)
+		if i >= anBandsAt && i < anBandsAt+4 {
+			level := [4]float32{v.low, v.mid, v.high, v.bright}[i-anBandsAt]
+			bar := ui.Rect{X: r.X + S(x), Y: r.Y + S(y+34), W: S(anBandW), H: max(2, S(4))}
+			p.Fill(bar, white.Alpha(0.14), bar.H/2)
+			p.Fill(ui.Rect{X: bar.X, Y: bar.Y, W: bar.W * clamp01(level), H: bar.H}, white.Alpha(0.85), bar.H/2)
+			nameAt = 42
+		}
+		p.RichText(r.X+S(x), r.Y+S(y+nameAt), S(120), ui.Span{Text: rd.name, Size: small(11.5), Weight: 600, Color: white.Alpha(0.55)})
 	}
 
 	// Paused, it all holds, greyed, and says so.
@@ -1111,6 +1122,10 @@ const (
 	anReadY    = 236
 	anReadGap  = 60
 	anReadPeak = 2
+	// anBandsAt is the first of the four readings the meters show as bars
+	// (低频), and anBandW how long those bars are.
+	anBandsAt = 4
+	anBandW   = 52
 )
 
 var anReadX = [4]float32{0, 82, 165, 247}
