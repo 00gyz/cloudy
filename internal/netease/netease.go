@@ -163,7 +163,11 @@ type Playlist struct {
 	SpecialType int     `json:"specialType"` // 5: the listener's liked songs
 	Privacy     int     `json:"privacy"`     // 10: only its creator sees it
 	Subscribed  bool    `json:"subscribed"`  // the listener saved it
-	Creator     struct {
+	// How many saved it, commented on it and shared it, on its page.
+	SubscribedCount int `json:"subscribedCount"`
+	CommentCount    int `json:"commentCount"`
+	ShareCount      int `json:"shareCount"`
+	Creator         struct {
 		UserID   int64  `json:"userId"`
 		Nickname string `json:"nickname"`
 	} `json:"creator"`
@@ -497,17 +501,21 @@ func ArtistDetail(id int64) (*ArtistProfile, error) {
 }
 
 // ArtistLatestSongs returns up to limit of an artist's songs, the newest
-// first.
-func ArtistLatestSongs(id int64, limit int) ([]Track, error) {
+// first, after the first offset of them, whether more follow, and how many
+// they have in all, 0 when NetEase does not say.
+func ArtistLatestSongs(id int64, limit, offset int) ([]Track, bool, int, error) {
 	var res struct {
 		Songs []struct {
 			ID int64 `json:"id"`
 		} `json:"songs"`
+		More  bool `json:"more"`
+		Total int  `json:"total"`
 	}
-	form := url.Values{"id": {strconv.FormatInt(id, 10)}, "order": {"time"}, "limit": {strconv.Itoa(limit)}, "offset": {"0"}}
+	form := url.Values{"id": {strconv.FormatInt(id, 10)}, "order": {"time"}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
 	if err := post("/api/v1/artist/songs", form, &res); err != nil {
-		return nil, err
+		return nil, false, 0, err
 	}
+	more := len(res.Songs) > 0 && (res.More || offset+len(res.Songs) < res.Total)
 	// Some artists' songs come in the old shape (artists, album, duration)
 	// that Track doesn't read: their details have them in the new one, as
 	// the listener's privileges.
@@ -515,7 +523,8 @@ func ArtistLatestSongs(id int64, limit int) ([]Track, error) {
 	for i, s := range res.Songs {
 		ids[i] = s.ID
 	}
-	return SongDetails(ids)
+	songs, err := SongDetails(ids)
+	return songs, more, res.Total, err
 }
 
 var ErrUnavailable = errors.New("this song isn't available to stream")
@@ -580,6 +589,26 @@ func SongURL(id int64, level string) (*Stream, error) {
 }
 
 var errUnsupportedFormat = errors.New("unsupported format")
+
+// StreamTypes are the types of audio the player takes from NetEase: MP3,
+// FLAC and the cloud drive's WAV (#54) at any level; AAC, in an M4A or
+// bare, and WMA, which listeners upload to the cloud drive (#88), below
+// lossless only, as a song of the catalog asked for losslessly is better
+// heard as the exhigh MP3 than as the M4A it is sometimes answered with.
+var StreamTypes = []string{"mp3", "flac", "wav", "m4a", "aac", "wma"}
+
+// losslessTypes are those of StreamTypes taken at a lossless level.
+var losslessTypes = []string{"mp3", "flac", "wav"}
+
+// UnsupportedFormatError is a stream of a type the player does not take.
+type UnsupportedFormatError struct {
+	Type string
+}
+
+func (e *UnsupportedFormatError) Error() string { return "unsupported format " + e.Type }
+
+// Is makes it errUnsupportedFormat, which SongURLContext falls back on.
+func (e *UnsupportedFormatError) Is(target error) bool { return target == errUnsupportedFormat }
 
 // SongURLContext stops asking for a stream when the listener changes tracks.
 func SongURLContext(ctx context.Context, id int64, level string) (*Stream, error) {
@@ -706,9 +735,8 @@ func streamFromSongURLData(code int, d songURLData, level string) (*Stream, erro
 			s.Type = "flac"
 		}
 	}
-	// WAV is the cloud drive's, of songs the listener uploaded (#54).
-	if s.Type != "mp3" && s.Type != "flac" && s.Type != "wav" {
-		return nil, fmt.Errorf("%w %s", errUnsupportedFormat, s.Type)
+	if !slices.Contains(StreamTypes, s.Type) || Lossless(level) && !slices.Contains(losslessTypes, s.Type) {
+		return nil, &UnsupportedFormatError{Type: s.Type}
 	}
 	if d.Peak != nil {
 		s.Peak = *d.Peak

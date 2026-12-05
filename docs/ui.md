@@ -102,7 +102,10 @@ The settings' rows have their own rules in `AGENTS.md` ("Settings rows").
   - an icon on its own: `iconButton` / `roundButton` (a soft circle under the
     pointer, 0.88 when pressed);
   - play and pause: `playButton` (the icons trade places on a spring);
-  - a capsule with words on a page: `pillButton`;
+  - a capsule with words on a page: `pillButton`, or `wordPill` where its
+    words go when there is no room; with how many did what it does, 收藏,
+    评论, 分享: `socialPill` (the number rolls; the words show for none);
+  - comments: `drawComments`, the one drawer, over Now Playing and the pages;
   - a dialog's buttons: `dialogFooter` with `primaryButton` (accent),
     `dangerButton` (red) or plain `ui.Button`;
   - a choice among a few: `a.segmented` / `segmentedControl`, or
@@ -116,6 +119,9 @@ The settings' rows have their own rules in `AGENTS.md` ("Settings rows").
     下载's LRC / SRT); more are a value and its ⌄.
   - a value and its ⌄ in a settings row: `k.choose` / `a.valueSelect`; its
     ⌄ points up where the list opens upward (`selectOpensUp`).
+  - **Rule** (2026-11-29, the owner): every row of a menu has an icon, or none
+    has (`TestMenusHaveIconsOrNone`); what deletes is last, in a group of its
+    own, and turns red under the pointer (`danger`).
   - a menu: `menuAction` rows through `a.menuBelow` / `a.openMenu`; a song's
     menu is `songMenuLabeled`.
   - a state change to tell the listener: `a.say(what, msg)`, a toast that
@@ -176,6 +182,14 @@ The tokens are at the top of `ui_expand.go` and `motion_kit.go`. Use them.
   glass and jump as the reveal ends. 精简 crossfades in 180 ms, 关 switches.
   Nothing else (the accent, the material) gets it: the owner wanted it
   in one place.
+- **Practice** (2026-11-29): a song dragged in the listener's own playlist
+  (`ui_song_drag.go`) lifts onto a glass pane washed in its cover's color,
+  which reaches 8 past the row by layout; the songs it passes stand aside
+  (`motionLand`), their numbers counting with them, and let go it settles
+  into the room they made, the pane going as it lands. There are no buttons
+  for it, and no line between rows. 调整顺序 in the playlist's menu
+  (`ui_order_mode.go`) turns its rows to dragging: a grip on each, a press
+  chooses rather than plays.
 - Liquid (the hover drops on the player bar's buttons, menus flowing out of
   a button): one material and one drop per button at any time; a menu's
   content is cut out by the growing shape, never placed whole and faded in;

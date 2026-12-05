@@ -125,7 +125,13 @@ func (a *app) setAlbumSaved(al netease.AlbumProfile, saved bool) {
 		al.SubTime = time.Now().UnixMilli()
 		a.myAlbums = slices.Insert(a.myAlbums, 0, al)
 	} else {
+		if !a.albumSaved(al.ID) {
+			return
+		}
 		a.myAlbums = slices.DeleteFunc(a.myAlbums, func(x netease.AlbumProfile) bool { return x.ID == al.ID })
+	}
+	if d := a.albums[al.ID]; d != nil {
+		d.savedCounted(saved)
 	}
 	a.redraw()
 }
@@ -229,7 +235,7 @@ func (a *app) albumRows(c *ui.Context, albums []netease.AlbumProfile) {
 		})
 		a.contextMenu(b, false, func() [][]menuAction {
 			return [][]menuAction{{
-				{label: "取消收藏", do: func() { a.toggleAlbum(*al) }},
+				{label: "取消收藏", icon: iconX, do: func() { a.toggleAlbum(*al) }},
 			}}
 		}, nil)
 		if b.Clicked() {

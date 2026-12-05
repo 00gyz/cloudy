@@ -1,12 +1,44 @@
 package app
 
-import "github.com/egoist/mygo/ui"
+import (
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // Icons drawn on a 24-point grid, in the color of the text: transport
 // controls filled, the rest in a 1.75-point stroke.
 
 func strokeIcon(paths string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`))
+	s := strokeSVG(paths, "1.75")
+	strokeSources.Store(s, paths)
+	return s
+}
+
+func strokeSVG(paths, width string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="` + width + `" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`))
+}
+
+// strokeSources are the paths of the stroked icons, and crispIcons those
+// icons in a 2-point stroke, as crisp makes them.
+var strokeSources, crispIcons sync.Map
+
+// crisp is icon, a stroked one, in a 2-point stroke: drawn 16 DIPs, it is
+// as heavy as at 18 in its own 1.75, and on a screen at 150 % its grid is
+// the screen's pixels, every line on whole pixels, sharp. At 18 DIPs, 27
+// pixels, a line lay across three, soft at both sides, which looked
+// pixelated in the player bar (2026-12-01). Other icons come back as they
+// are.
+func crisp(icon *ui.SVG) *ui.SVG {
+	if c, ok := crispIcons.Load(icon); ok {
+		return c.(*ui.SVG)
+	}
+	paths, ok := strokeSources.Load(icon)
+	if !ok {
+		return icon
+	}
+	c, _ := crispIcons.LoadOrStore(icon, strokeSVG(paths.(string), "2"))
+	return c.(*ui.SVG)
 }
 
 // roundFillIcon fills paths and strokes their edge as strokeIcon does, so
@@ -33,11 +65,15 @@ var (
 	iconVolume    = strokeIcon(`<path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.4 18.4a9 9 0 0 0 0-12.8"/>`)
 	iconVolumeLow = strokeIcon(`<path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/>`)
 	iconMute      = strokeIcon(`<path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>`)
+	iconClipboard = strokeIcon(`<rect x="6" y="4.5" width="12" height="16" rx="2"/><path d="M9.5 4.5V3h5v1.5"/><path d="M9.5 11h5"/><path d="M9.5 14.5h3"/>`)
+	iconTogether  = strokeIcon(`<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/>`)
 	iconSearch    = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
 	iconHome      = strokeIcon(`<path d="M12 3 4 9v11a1 1 0 0 0 1 1h4v-6h6v6h4a1 1 0 0 0 1-1V9z"/>`)
 	iconCharts    = strokeIcon(`<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>`)
 	iconQueue     = strokeIcon(`<path d="M16 5H3"/><path d="M11 12H3"/><path d="M11 19H3"/><path d="M21 16V5"/><circle cx="18" cy="16" r="3"/>`)
 	iconLyrics    = strokeIcon(`<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/>`)
+	iconReorder   = strokeIcon(`<path d="M5.5 4v16"/><path d="m2.5 7 3-3 3 3"/><path d="m2.5 17 3 3 3-3"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>`)
+	iconRename    = strokeIcon(`<path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7.2 18.8 3 20l1.2-4.2z"/>`)
 	iconDown      = strokeIcon(`<path d="m6 9 6 6 6-6"/>`)
 	iconUp        = strokeIcon(`<path d="m18 15-6-6-6 6"/>`)
 	iconBack      = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)
@@ -74,6 +110,7 @@ var (
 	iconMore           = fillIcon(`<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/>`)
 	iconCopy           = strokeIcon(`<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`)
 	iconLink           = strokeIcon(`<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>`)
+	iconShare          = strokeIcon(`<path d="m14 5 7 6.5-7 6.5v-4c-5 0-8.5 1.4-11 5 .6-6 4.2-9.3 11-10z"/>`)
 	iconAlbum          = strokeIcon(`<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.5"/>`)
 )
 

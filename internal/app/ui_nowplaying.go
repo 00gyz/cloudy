@@ -103,7 +103,7 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 		}
 		a.backdropCache = backdropCache{}
 		layer.Top(0).Left(0).Right(0).Bottom(0).Invisible()
-		a.queueAt, a.wallState.track = -1, 0
+		a.queueAt, a.wallState.track, a.wallState.find = -1, 0, wallFind{}
 		a.npK = 0
 		return
 	}
@@ -192,7 +192,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	if !commentable(tr) {
 		a.npComments = false
 	}
-	a.npDrawer = root.AnimateTo("comments", b2f(a.npComments), npDrawerMove)
+	a.npDrawer = root.AnimateTo("comments", b2f(a.npCommentsOut()), npDrawerMove)
 	root.Children(func() {
 		a.backdrop(c, shown, tint, artOpacity)
 
@@ -229,13 +229,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 		a.npPane = a.lyricsPaneChosen()
 	case a.npPane == paneComments:
 		// The comments are a drawer now, not a pane.
-		a.npPane, a.npComments = a.lyricsPaneChosen(), true
+		a.npPane, a.npComments = paneLyrics, true
 	}
 	if a.npPane != paneQueue {
 		a.queueAt = -1
 	}
 	if a.npPane != paneWall {
-		a.wallState.track = 0
+		a.wallState.track, a.wallState.find = 0, wallFind{}
 	}
 	{
 		// The top strip drags the window; the chevron closes the view,
@@ -393,6 +393,11 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 				actions := func(size float32) {
 					a.likeCountButton(c.Key("like"), tr, size, white.Alpha(0.7))
 					a.commentCountButton(c.Key("comment-count"), tr, size, white.Alpha(0.7))
+					if a.inTogether() {
+						// In a room, the two: what opens it (the song menu's row
+						// does too).
+						a.togetherAvatars(c.Key("together"), size, white, ui.RGB(40, 36, 46))
+					}
 					a.dislikeButton(c, tr, size, white.Alpha(0.7))
 				}
 				switch {
@@ -506,7 +511,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 			})
 			// The rest of the column's room, for the lyrics to stay put.
 			ui.Box(c.Key("np-side-room")).Width(side-inner).Margin(0, -npGapX(w), 0, 0)
-			tools := false
+			tools := lyricToolsNone
 
 			pane := ui.Column(c.Key("pane")).Grow(1).Basis(0).MinWidth(0)
 			pane.Children(func() {
@@ -530,7 +535,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 				case paneLyrics:
 					tools = a.lyricsPane(c, tr, h)
 				case paneComments:
-					a.commentsPane(c, tr)
+					a.commentsPane(c, a.commentsFor(tr))
 				case paneWiki:
 					a.wikiPane(c, tr)
 				case paneProgram:
@@ -543,13 +548,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 			})
 			// The lyrics' tools go under the volume, in the room the column
 			// leaves at its foot: out of its flow, which moves nothing in it.
-			if tools && calm < 0.5 {
+			if tools != lyricToolsNone && calm < 0.5 {
 				r, s, v := row.LayoutBounds(), col.LayoutBounds(), volume.LayoutBounds()
 				if v.H == 0 {
 					c.AnimationFrame() // not laid out yet: the next frame places them
 					return
 				}
-				a.lyricTools(c, tr.ID, ui.Rect{X: s.X - r.X, Y: v.Y + v.H - r.Y + 12, W: s.W})
+				a.lyricTools(c, tr.ID, ui.Rect{X: s.X - r.X, Y: v.Y + v.H - r.Y + 12, W: s.W}, tools)
 			}
 		})
 	}
@@ -790,6 +795,7 @@ func (a *app) qualityBadge(c *ui.Context) {
 // stageBar is the slim bar along the foot of the stage: what plays, where
 // it is, and the controls.
 func (a *app) stageBar(c *ui.Context, tr *netease.Track, art *artwork, accent ui.Color, calm float32) {
+	a.tickTimes(c)
 	pl := a.pl
 	ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Children(func() {
 		a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35))
@@ -847,9 +853,9 @@ func (a *app) paneTab(c *ui.Context, i int, label string) ui.Element {
 	return b
 }
 
-// lyricsPane shows the lyrics of tr, and reports whether it has any, for
-// their tools to show with them.
-func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) bool {
+// lyricsPane shows the lyrics of tr, and reports which of their tools to
+// show with them.
+func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) lyricToolSet {
 	pl := a.pl
 	lines, loaded := a.shownLyrics()
 	if len(lines) == 0 {
@@ -867,11 +873,12 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) bool {
 			ui.Text(c, "纯音乐，请欣赏").FontSize(24).FontWeight(700).TextColor(white.Alpha(0.4))
 		})
 		a.quietCard(c, dim, h*0.18)
-		return false
+		// Nothing to size or time: the settings are at the top right.
+		return lyricToolsNone
 	}
 	if lyrics.IsPlain(lines) {
 		a.plainLyrics(c, "plain-lyrics", lines, 24*a.lyricScale(), false)
-		return true
+		return lyricToolsPlain
 	}
 	shift := a.lyricShift(tr.ID)
 	pos := pl.Position() + shift
@@ -899,7 +906,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) bool {
 		scroll.Effect(scrollEdgeFade{depth: 72, top: easeRange(a.lyricScroll.Y, 0, 16), bottom: 1})
 	}
 	st := linesStyle{size: 30 * a.lyricScale() * npLyricGrow(a.more.npPaneW), weight: 800, lineHeight: 1.25, shift: shift,
-		edges: !a.settings.LyricPerspective}
+		edges: !a.settings.LyricPerspective, scrolled: a.lyricScroll.Y - beforeY}
 	if a.settings.LyricPerspective {
 		st.tilt = 2 * clamp01(float32(a.settings.LyricTilt))
 		if a.motion != motionOff {
@@ -926,7 +933,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) bool {
 	defer a.quietCard(c, dim, h*0.18)
 	st.quiet = quiet
 	a.timedLines(c, scroll, lines, pos, cur, lag, st, nil)
-	return true
+	return lyricToolsAll
 }
 
 // linesStyle is how timedLines sets its lines: the size, weight and
@@ -939,13 +946,29 @@ type linesStyle struct {
 	blur       bool    // the lines other than the one sung are blurred
 	blurLevel  float32 // how much, 0 to 1, 0.5 as designed
 	edges      bool    // lines fade as they near the pane's top and foot
-	arcY       float32 // arc center in the previous layout's coordinates
-	arcInset   float32 // horizontal room reserved for the arc's rightmost point
-	arcRadius  float32
-	tilt       float32 // 1 preserves the original arc, 0 uses the flat layout
-	bounce     float32 // the strength of the automatic scroll's overshoot
-	quiet      bool
-	shift      time.Duration // how early they run, as a line clicked seeks
+	// scrolled is how far the offset moved since the lines were laid out
+	// last, which their bounds are of: the frame the glide jumps to the
+	// next line, they show that much higher than they were laid out.
+	scrolled  float32
+	arcY      float32 // arc center in the previous layout's coordinates
+	arcInset  float32 // horizontal room reserved for the arc's rightmost point
+	arcRadius float32
+	tilt      float32 // 1 preserves the original arc, 0 uses the flat layout
+	bounce    float32 // the strength of the automatic scroll's overshoot
+	quiet     bool
+	shift     time.Duration // how early they run, as a line clicked seeks
+}
+
+// lineEdge is how much of a line shows by the lyrics pane's top and foot,
+// view: b is where it was laid out last, scrolled how far the offset has
+// moved since, and lag how far the glide holds it back. The frame the glide
+// jumps to the next line, the offset moves a line on and lag holds the lines
+// back as far: they show where they were. Faded by where they were laid out,
+// held back by lag alone, they faded as a line lower, and the line gone out
+// at the top showed for that frame, a flash at the lyrics' top (#202).
+func lineEdge(b, view ui.Rect, scrolled, lag float32) float32 {
+	mid := b.Y + b.H/2 - scrolled - lag - view.Y
+	return min(easeRange(mid, 0, npLyricEdge), easeRange(view.H-mid, 0, npLyricEdge))
 }
 
 // timedLines fills scroll with lines that follow the track playing at
@@ -982,10 +1005,7 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					alpha *= quietFaded
 				}
 				if b := line.LayoutBounds(); st.edges && view.H > 0 && b.H > 0 {
-					// Where it is in the pane, as it shows, held back by lag.
-					mid := b.Y + b.H/2 - lag - view.Y
-					edge := min(easeRange(mid, 0, npLyricEdge), easeRange(view.H-mid, 0, npLyricEdge))
-					if edge < 1 {
+					if edge := lineEdge(b, view, st.scrolled, lag); edge < 1 {
 						line.Opacity(edge)
 					}
 				}

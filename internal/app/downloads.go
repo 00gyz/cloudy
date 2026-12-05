@@ -725,10 +725,10 @@ func downloadCover(s local.Song, dir string) string {
 
 // downloadedSongActions lists what can be done with a song whose file is
 // here: its title or path copied, and its file shown in the file manager.
+// songActions puts 下一首播放 before them.
 func (a *app) downloadedSongActions(tr *netease.Track) [][]menuAction {
 	song := *tr
 	groups := [][]menuAction{
-		{{label: "下一首播放", icon: iconNext, do: func() { a.playNext([]netease.Track{song}) }}},
 		{
 			{label: "复制歌名", icon: iconCopy, do: func() { copyText(tr.Name) }},
 			{label: "复制文件路径", icon: iconCopy, do: func() { copyText(tr.LocalPath) }},
@@ -741,7 +741,7 @@ func (a *app) downloadedSongActions(tr *netease.Track) [][]menuAction {
 	}
 	// Only what Cloudy downloaded: the listener's own music stays theirs.
 	if a.inDownloads(tr.LocalPath) {
-		groups = append(groups, []menuAction{{label: "从本地删除", icon: iconTrash, do: func() { a.confirmDeleteDownload(*tr) }}})
+		groups = append(groups, []menuAction{{label: "从本地删除", icon: iconTrash, danger: true, do: func() { a.confirmDeleteDownload(*tr) }}})
 	}
 	return groups
 }

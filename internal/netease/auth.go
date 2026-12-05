@@ -1,6 +1,7 @@
 package netease
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 )
@@ -443,18 +445,60 @@ func RecentPlays(limit int) ([]Play, error) {
 	return plays, nil
 }
 
+// likeRequest is what likes a song on the website. The private FM's
+// /api/radio/like answers 200 as well, but hearts given through it went out
+// again hours later (#81), through the weapi too.
+func likeRequest(id int64, like bool) (path string, data map[string]any) {
+	return "/api/song/like", map[string]any{
+		"trackId": strconv.FormatInt(id, 10), "like": strconv.FormatBool(like), "time": "3"}
+}
+
 // Like likes a song, adding it to the listener's liked songs, or unlikes it.
+// A refusal is a *RefusedError, with NetEase's reason when it gives one: the
+// liked songs full (#234), or a song of the cloud drive it won't take (#183).
 func Like(id int64, like bool) error {
 	var res struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
+		Code    int    `json:"code"`
+		Msg     string `json:"msg"`
+		Message string `json:"message"`
 	}
-	data := map[string]any{"alg": "itembased", "trackId": strconv.FormatInt(id, 10), "like": strconv.FormatBool(like), "time": "3"}
-	if err := eapiPost("/api/radio/like", data, &res); err != nil {
+	// The liked songs are a playlist too.
+	playlistEdits.Lock()
+	defer playlistEdits.Unlock()
+	path, data := likeRequest(id, like)
+	if err := weapiPost(path, data, &res); err != nil {
 		return err
 	}
+	msg := cmp.Or(res.Msg, res.Message)
+	DiagNote("LIKE song %d %t: code %d %q", id, like, res.Code, msg)
 	if res.Code != 200 {
-		return fmt.Errorf("netease: like: code %d %s", res.Code, res.Msg)
+		return &RefusedError{Op: "like", Code: res.Code, Msg: msg}
 	}
 	return nil
+}
+
+// RefusedError is NetEase turning a request down, with the reason it gave.
+type RefusedError struct {
+	Op   string
+	Code int
+	Msg  string
+}
+
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("netease: %s: code %d %s", e.Op, e.Code, e.Msg)
+}
+
+// Reason returns the reason NetEase gave for refusing err, in its own words
+// for the listener, or "" if it gave none.
+func Reason(err error) string {
+	var r *RefusedError
+	if !errors.As(err, &r) {
+		return ""
+	}
+	msg := strings.TrimSpace(r.Msg)
+	// A reason is a short sentence; anything else is no message for anyone.
+	if utf8.RuneCountInString(msg) > 40 || strings.ContainsAny(msg, "{}<>") {
+		return ""
+	}
+	return msg
 }

@@ -1,10 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/download"
@@ -15,22 +15,25 @@ import (
 // take a whole batch for one burst. Tests set it to zero.
 var batchLikePause = 100 * time.Millisecond
 
-// playlistDetailsMenu is what a playlist's three dots opens: its batch
-// actions, and the ways to share it.
+// playlistDetailsMenu is what a playlist's three dots opens: what to do with
+// its songs, then, for the listener's own, how it looks, the ways to share
+// it, and last what deletes it.
 func (a *app) playlistDetailsMenu(pl *netease.Playlist) [][]menuAction {
-	share := [][]menuAction{{
-		{label: "复制歌单链接", icon: iconCopy, do: func() { copyText(pl.URL()) }},
-		{label: "复制歌单名和链接", icon: iconCopy, do: func() { copyText(pl.Name + "\n" + pl.URL()) }},
-		{label: "在浏览器中打开", icon: iconLink, do: func() {
-			if err := mygo.Shell.OpenExternal(pl.URL()); err != nil {
-				a.toast = "无法打开浏览器"
-			}
-		}},
-	}}
-	return [][]menuAction{
-		{{label: "批量操作", icon: iconQueue, do: func() { a.startBatch(pl) }}},
-		{{label: "分享", icon: iconLink, sub: share}},
+	mine := a.editable(pl.ID)
+	var songs []menuAction
+	if (mine != nil || a.profile != nil && a.isLikedPlaylist(pl.ID) && a.orderedHere(pl.ID)) && len(pl.Tracks) > 1 {
+		songs = append(songs, menuAction{label: "调整顺序", icon: iconReorder, do: func() { a.startOrder(pl) }})
 	}
+	songs = append(songs, menuAction{label: "批量操作", icon: iconCheck, do: func() { a.startBatch(pl) }})
+	if mine != nil {
+		return append([][]menuAction{songs}, a.playlistMenu(mine)...)
+	}
+	return [][]menuAction{songs, {a.shareAction(pl)}}
+}
+
+// shareAction is the ways to share pl.
+func (a *app) shareAction(pl *netease.Playlist) menuAction {
+	return menuAction{label: "分享", icon: iconLink, sub: [][]menuAction{a.linkActions("歌单", pl.Name, pl.URL())}}
 }
 
 // playlistDetailsHead is the playlist the details menu acts on.
@@ -142,7 +145,7 @@ func (a *app) setLikedAll(tracks []netease.Track, like bool) {
 	a.toast = fmt.Sprintf(doing, len(ids))
 	gen, ends := a.accountGen, a.loginEnds()
 	go func() {
-		failed := 0
+		failed, reason := 0, ""
 		for i, id := range ids {
 			// Another account's hearts are not to change.
 			select {
@@ -152,11 +155,18 @@ func (a *app) setLikedAll(tracks []netease.Track, like bool) {
 			}
 			if err := likeSong(id, like); err != nil {
 				failed++
+				reason = cmp.Or(netease.Reason(err), reason)
 				a.post(func() {
 					if gen == a.accountGen {
 						if a.likeEdits[id] == nil && a.liked[id] == like {
 							a.applyLike(edits[id], !like)
 						}
+					}
+				})
+			} else {
+				a.post(func() {
+					if gen == a.accountGen {
+						a.heartMade(id, like, time.Now())
 					}
 				})
 			}
@@ -175,6 +185,8 @@ func (a *app) setLikedAll(tracks []netease.Track, like bool) {
 			a.likeBatches--
 			if failed == 0 {
 				a.toast = fmt.Sprintf(done, len(ids))
+			} else if reason != "" {
+				a.toast = fmt.Sprintf("操作完成，%d 首失败：%s", failed, reason)
 			} else {
 				a.toast = fmt.Sprintf("操作完成，%d 首失败", failed)
 			}
@@ -213,7 +225,11 @@ type batchSelection struct {
 	songs     bool  // the songs a page other than a playlist lists
 	at        route // that page
 	downloads bool
+	order     bool // to change the playlist's order (ui_order_mode.go)
 	selected  map[int64]bool
+	// anchor is the song last clicked without Shift: a Shift-click chooses
+	// the songs from it to the one clicked, as in Explorer.
+	anchor int64
 }
 
 // startBatch enters selection in the playlist itself: no dialog, just the
@@ -301,6 +317,39 @@ func (a *app) toggleBatch(id int64) {
 	} else {
 		a.batch.selected[id] = true
 	}
+	a.batch.anchor = id
+	a.redraw()
+}
+
+// clickBatch is a click on the at-th of tracks while they are chosen: with
+// Shift, every song from the anchor to it takes the anchor's state, chosen
+// or not; otherwise the song alone turns, and becomes the anchor.
+func (a *app) clickBatch(tracks []netease.Track, at int, mods ui.Modifiers) {
+	if !a.batch.on || at < 0 || at >= len(tracks) {
+		return
+	}
+	from := -1
+	if mods&ui.Shift != 0 && a.batch.anchor != 0 {
+		for i := range tracks {
+			if tracks[i].ID == a.batch.anchor {
+				from = i
+				break
+			}
+		}
+	}
+	if from < 0 {
+		a.toggleBatch(tracks[at].ID)
+		return
+	}
+	lo, hi := min(from, at), max(from, at)
+	choose := a.batch.selected[a.batch.anchor]
+	for i := lo; i <= hi; i++ {
+		if choose {
+			a.batch.selected[tracks[i].ID] = true
+		} else {
+			delete(a.batch.selected, tracks[i].ID)
+		}
+	}
 	a.redraw()
 }
 
@@ -387,6 +436,10 @@ func (a *app) batchBar(c *ui.Context, foreground float32) {
 	}
 	pl := a.playlists[a.route.id]
 	if pl == nil {
+		return
+	}
+	if a.batch.order {
+		a.orderBar(c, pl, foreground)
 		return
 	}
 	a.songsBar(c, pl.Tracks, pl.SpecialType == 5, foreground)
