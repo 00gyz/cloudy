@@ -337,18 +337,15 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		v.dr = dynamicRange(v.loudLin[:], v.loudI, v.loudN)
 	}
 	// The tempo the beat follower hears, held as its vote holds it.
-	if bpm, conf, _, ok := pl.AnalysisBPM(); ok {
+	if bpm, conf, ok := pl.AnalysisBPM(); ok {
 		v.bpm, v.bpmConf = float32(bpm), float32(conf)
 	} else if !v.live && now.Sub(v.liveAt) > 20*time.Second {
 		v.bpm, v.bpmConf = 0, 0
 	}
-	// The dot lights as a beat of the tempo shown falls, from the position
-	// that is heard: the decoder runs about a second ahead of it, so counting
-	// beats where they are decoded lit it early.
-	if v.bpm > 0 {
-		beat := 60 / float64(v.bpm)
-		phase := math.Mod(pl.Position().Seconds(), beat) / beat
-		v.beat = float32(max(0, 1-phase/0.35))
+	// The dot lights on the beats the follower heard, as they are heard: they
+	// are found where the sound is decoded, about a second ahead.
+	if since, ok := pl.AnalysisSinceBeat(); ok && v.bpm > 0 {
+		v.beat = max(v.beat, 1-float32(since.Seconds())*4)
 	}
 }
 
@@ -909,16 +906,16 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 		bp := ui.Span{Text: fmt.Sprint(int(v.bpm + 0.5)), Size: S(40), Weight: 300, Color: white, Features: "tnum"}
 		bw, _ := p.MeasureText(S(300), bp)
 		p.RichText(r.X+S(anRC), r.Y+S(52), S(300), bp)
-		name := "BPM"
+		p.RichText(r.X+S(anRC)+bw+S(6), r.Y+S(76), S(80), ui.Span{Text: "BPM", Size: small(11.5), Weight: 600, Color: white.Alpha(0.5), LetterSpacing: S(1)})
+		// How sure, as the key says it: at the top of its column.
+		sure := "把握低"
 		switch {
 		case v.bpmConf > 0.5:
-			name += " · 把握高"
+			sure = "把握高"
 		case v.bpmConf > 0.25:
-			name += " · 把握中"
-		default:
-			name += " · 把握低"
+			sure = "把握中"
 		}
-		p.RichText(r.X+S(anRC)+bw+S(6), r.Y+S(76), S(160), ui.Span{Text: name, Size: small(11.5), Weight: 600, Color: white.Alpha(0.5)})
+		note(anRC+165-24, 34, sure)
 	} else {
 		p.RichText(r.X+S(anRC), r.Y+S(66), S(300), measuring)
 	}
@@ -1106,7 +1103,7 @@ func anHints(c *ui.Context, s, W float32) {
 	box("an-h-spec", anLX, 26, lw, 168, "立体声频谱：每根柱子是一段频率，向上是左声道、向下是右声道，横线是刚才的峰值，左边低音、右边高音")
 	box("an-h-gram", anLX, 204, lw, 84, "频谱瀑布：最近 6 秒的频谱从右往左流过，越亮越响，下面低音、上面高音")
 	box("an-h-loud", anLX, 294, lw, 100, "响度：最近 30 秒的短期响度（LUFS），虚线是整首歌的响度")
-	box("an-h-bpm", rc, 26, 150, 80, "速度：每分钟多少拍。圆点随拍子闪。右键可以重新测速，或加倍、减半")
+	box("an-h-bpm", rc, 26, 150, 80, "速度：每分钟多少拍，从各个频段的节奏里听出来，圆点随拍子闪")
 	box("an-h-key", rc+165, 26, 150, 80, "调性：从各个音出现得多少推测的调；转调、无调性或鼓为主的音乐会不准")
 	for i, m := range anMeters {
 		box("an-h-m"+m.name, rc, float32(anMeterY+anMeterGap*i)-14, W-41-rc, 24, m.hint)

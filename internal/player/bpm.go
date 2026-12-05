@@ -3,6 +3,7 @@ package player
 import (
 	"math"
 	"sort"
+	"sync"
 	"time"
 
 	"netease-music-mygo/internal/beat"
@@ -26,18 +27,25 @@ const (
 )
 
 // follow writes the frames decoded, interleaved stereo, from frame at, to the
-// beat follower, making it the first time, and holds what it says.
+// beat follower, making it the first time, and holds what it says. Frames
+// that do not follow on from the last ones written (the analysis was off
+// between) start it over: its clock counts the frames written to it.
 func (s *spectrum) follow(frames []float32, at int64) {
 	s.beatMu.Lock()
 	defer s.beatMu.Unlock()
+	if s.live != nil && at != s.liveNext {
+		s.dropLive()
+	}
 	if s.live == nil {
 		s.live = beat.NewLive(s.rate)
 		s.live.Hear = hearAll
 		s.live.MinBPM, s.live.MaxBPM = slowest, fastest
+		s.liveFrom = at
 		s.vote.sampledAt = float64(at)/float64(s.rate) - voteEvery
 	}
-	if n := len(s.live.Write(frames)); n > 0 {
-		s.beatN += int64(n)
+	s.liveNext = at + int64(len(frames)/2)
+	for _, b := range s.live.Write(frames) {
+		s.beats.add(s.liveFrom + int64(math.Round(b.Seconds()*float64(s.rate))))
 	}
 	now := float64(at) / float64(s.rate)
 	if now-s.vote.sampledAt >= voteEvery {
@@ -47,76 +55,98 @@ func (s *spectrum) follow(frames []float32, at int64) {
 	// Published for the pane, which reads them every frame without the lock.
 	s.bpmVal.Store(math.Float64bits(s.vote.shown))
 	s.bpmConf.Store(math.Float64bits(s.live.Confidence()))
-	s.rawVal.Store(math.Float64bits(s.live.BPM()))
 }
 
 // forget drops what the beat follower heard, as on a seek or another song: it
 // was of another place.
 func (s *spectrum) forget() {
 	s.beatMu.Lock()
+	s.dropLive()
+	s.beatMu.Unlock()
+}
+
+// dropLive is forget, with beatMu held.
+func (s *spectrum) dropLive() {
 	s.live = nil
 	s.vote = tempoVote{}
-	s.beatN = 0
-	s.beatMu.Unlock()
+	s.beats.clear()
 	s.bpmVal.Store(0)
 	s.bpmConf.Store(0)
-	s.rawVal.Store(0)
 }
 
-// ResetBPM drops what the analysis heard of the tempo, so that it hears it
-// again from what plays from now on: the listener's right click on the
-// number, for a stretch of the song it read wrong.
-func (p *Player) ResetBPM() {
-	if p.stream == nil {
-		return
+// beatRing is the frames the last beats fell on, the decoder's frames, which
+// run ahead of what is heard. It has a lock of its own so that the pane,
+// reading it every frame, never waits on the follower.
+type beatRing struct {
+	mu sync.Mutex
+	at [16]int64
+	n  int // beats added since the last clear
+}
+
+func (r *beatRing) add(frame int64) {
+	r.mu.Lock()
+	r.at[r.n%len(r.at)] = frame
+	r.n++
+	r.mu.Unlock()
+}
+
+func (r *beatRing) clear() {
+	r.mu.Lock()
+	r.n = 0
+	r.mu.Unlock()
+}
+
+// before is the last beat at or before frame, false where none is kept.
+func (r *beatRing) before(frame int64) (int64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	best, ok := int64(0), false
+	for i := max(0, r.n-len(r.at)); i < r.n; i++ {
+		if b := r.at[i%len(r.at)]; b <= frame && (!ok || b > best) {
+			best, ok = b, true
+		}
 	}
-	if _, spec := p.stream.source(); spec != nil {
-		spec.forget()
-	}
-}
-
-// tempo is the tempo shown: beats a minute, how clearly the follower hears it
-// from 0 to 1, and how many beats have fallen, true once there is one.
-func (s *spectrum) tempo() (bpm, confidence float64, beats int64, ok bool) {
-	s.beatMu.Lock()
-	beats = s.beatN
-	s.beatMu.Unlock()
-	bpm = math.Float64frombits(s.bpmVal.Load())
-	confidence = math.Float64frombits(s.bpmConf.Load())
-	return bpm, confidence, beats, bpm > 0
-}
-
-// rawTempo is what the follower last said, before it is held.
-func (s *spectrum) rawTempo() (bpm float64, ok bool) {
-	bpm = math.Float64frombits(s.rawVal.Load())
-	return bpm, bpm > 0
+	return best, ok
 }
 
 // AnalysisBPM returns the tempo the analysis hears in what plays, in beats a
-// minute, how clearly it hears it, from 0 to 1, and how many beats have
-// fallen: false until it hears a beat.
-func (p *Player) AnalysisBPM() (bpm, confidence float64, beats int64, ok bool) {
+// minute, and how clearly the follower hears a beat now, from 0 to 1: false
+// until it hears one.
+func (p *Player) AnalysisBPM() (bpm, confidence float64, ok bool) {
 	if p.stream == nil {
-		return 0, 0, 0, false
+		return 0, 0, false
 	}
 	_, spec := p.stream.source()
 	if spec == nil {
-		return 0, 0, 0, false
+		return 0, 0, false
 	}
 	return spec.tempo()
 }
 
-// AnalysisBPMRaw returns what the beat follower says before it is held, in
-// beats a minute, false until it says one.
-func (p *Player) AnalysisBPMRaw() (bpm float64, ok bool) {
-	if p.stream == nil {
+// tempo is the tempo shown, how clearly it is heard, and whether there is one.
+func (s *spectrum) tempo() (bpm, confidence float64, ok bool) {
+	bpm = math.Float64frombits(s.bpmVal.Load())
+	return bpm, math.Float64frombits(s.bpmConf.Load()), bpm > 0
+}
+
+// AnalysisSinceBeat returns how long ago the last beat the follower heard
+// fell, in what is heard now rather than what is decoded (that runs about a
+// second ahead), false where it heard none lately, or nothing plays.
+func (p *Player) AnalysisSinceBeat() (time.Duration, bool) {
+	if p.stream == nil || !p.playing {
 		return 0, false
 	}
 	_, spec := p.stream.source()
 	if spec == nil {
 		return 0, false
 	}
-	return spec.rawTempo()
+	rate := float64(p.stream.SampleRate())
+	pos := int64(p.Position().Seconds() * rate)
+	b, ok := spec.beats.before(pos)
+	if !ok {
+		return 0, false
+	}
+	return time.Duration(float64(pos-b) / rate * float64(time.Second)), true
 }
 
 // How the follower's readings are held.

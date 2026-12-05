@@ -1461,16 +1461,16 @@ type spectrum struct {
 	// time it is.
 	accL, accR []float32
 	an         atomic.Pointer[analyzer]
-	// The tempo (bpm.go): what the beat follower hears, and the vote that
-	// holds it. beatMu guards the follower and the vote; the pane reads the
-	// atomics below without it.
-	beatMu  sync.Mutex
-	live    *beat.Live
-	vote    tempoVote
-	beatN   int64
-	bpmVal  atomic.Uint64
-	bpmConf atomic.Uint64
-	rawVal  atomic.Uint64
+	// The tempo (bpm.go): what the beat follower hears, from which frame
+	// and up to which, and the vote that holds it. beatMu guards them; the
+	// pane reads the tempo shown and the beats, which keep their own lock,
+	// without it.
+	beatMu             sync.Mutex
+	live               *beat.Live
+	liveFrom, liveNext int64
+	vote               tempoVote
+	bpmVal, bpmConf    atomic.Uint64
+	beats              beatRing
 }
 
 // analyzer returns the analysis's ring, or nil if none was measured.

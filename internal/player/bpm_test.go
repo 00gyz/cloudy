@@ -141,7 +141,7 @@ func hears(t *testing.T, bpm float64, seconds, ticks int) float64 {
 	for off := 0; off < len(stereo)/2; off += buffer {
 		s.feed(int64(off), stereo[2*off:min(2*(off+buffer), len(stereo))])
 	}
-	shown, conf, _, ok := s.tempo()
+	shown, conf, ok := s.tempo()
 	if !ok {
 		t.Fatalf("%v BPM: no tempo at all", bpm)
 	}
@@ -177,9 +177,9 @@ func TestTempoOfVeryFast(t *testing.T) {
 	}
 }
 
-// Forgetting the tempo while the decoder is feeding it is safe: the listener's
-// right click does exactly that from the other thread, and the follower used to
-// be freed under the decoder's feet.
+// Forgetting the tempo while the decoder is feeding it is safe, and reading it
+// from the pane while it is: the follower used to be freed under the decoder's
+// feet.
 func TestForgetWhileDecoding(t *testing.T) {
 	const rate = 44100
 	stereo := clicks(rate, 120, 2, 4)
@@ -203,4 +203,42 @@ func TestForgetWhileDecoding(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+// The beats kept for the dot fall on the clicks, counted in the frames of the
+// song, wherever in it the follower started: the dot used to light on a grid
+// of its own, a beat long but starting at the song's first frame. (With a
+// tick every sixteenth as loud as the thump, the follower may take a sixteenth
+// for the beat: that is the follower, not where its beats are put.)
+func TestBeatsFallOnTheClicks(t *testing.T) {
+	const rate, bpm = 44100, 120.0
+	stereo := clicks(rate, bpm, 12, 2)
+	SetAnalyzing(true)
+	defer SetAnalyzing(false)
+	s := newSpectrum(rate, 0)
+	const from = 3*rate + 1234 // a seek, part way into a chunk
+	const buffer = 4096
+	for off := 0; off < len(stereo)/2; off += buffer {
+		s.feed(int64(from+off), stereo[2*off:min(2*(off+buffer), len(stereo))])
+	}
+	period := float64(rate) * 60 / bpm
+	end := int64(from + len(stereo)/2)
+	checked := 0
+	for frame := end; frame > end-4*int64(period); frame -= int64(period) / 3 {
+		b, ok := s.beats.before(frame)
+		if !ok {
+			t.Fatalf("no beat kept before frame %d", frame)
+		}
+		off := math.Mod(float64(b-from), period)
+		if off > period/2 {
+			off -= period
+		}
+		if math.Abs(off) > 0.03*rate {
+			t.Errorf("beat at frame %d is %.0f ms off the clicks", b, 1000*off/rate)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("nothing checked")
+	}
 }
