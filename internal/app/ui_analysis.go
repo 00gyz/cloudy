@@ -85,6 +85,8 @@ type anView struct {
 	// The momentary meter: the reading to follow, the bar that follows it on
 	// every frame, and where it peaked.
 	lufsAt     time.Time
+	loudNow    float64
+	loudNowOK  bool
 	loudTarget float32
 	loudShown  float32
 	loudPeak   float32
@@ -321,6 +323,7 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 	}
 	if now.Sub(v.readAt) >= 200*time.Millisecond {
 		v.readAt = now
+		v.lufsM, v.lufsS, v.lufsOK = pl.AnalysisLoudness()
 		v.peak = pl.AnalysisPeak(0.3)
 		v.peakSong = max(v.peakSong, v.peak)
 		if v.peak >= anFull && now.Sub(v.clipAt) > 500*time.Millisecond {
@@ -334,14 +337,15 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 	}
 	// The momentary loudness, thirty times a second: more often than the
 	// graph's tenth of a second, so that the meter up its left has something
-	// to follow on every frame.
+	// to follow on every frame. The numbers keep their five a second above, so
+	// that they can be read.
 	if now.Sub(v.lufsAt) >= 33*time.Millisecond {
 		v.lufsAt = now
-		if m, st, ok := pl.AnalysisLoudness(); ok {
-			v.lufsOK, v.lufsM, v.lufsS = true, m, st
+		if m, _, ok := pl.AnalysisLoudness(); ok {
+			v.loudNow, v.loudNowOK = m, true
 			v.loudTarget = lufsShown(m)
 		} else {
-			v.lufsOK = false
+			v.loudNowOK = false
 		}
 	}
 	// Its bar rises at once and falls slowly, on every frame.
@@ -362,8 +366,8 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 			rms = (an.RmsL + an.RmsR) / 2
 		}
 		shown := (v.lvL + v.lvR) / 2
-		if v.lufsOK {
-			shown = lufsShown(v.lufsM)
+		if v.loudNowOK {
+			shown = lufsShown(v.loudNow)
 		}
 		v.loud[v.loudI], v.loudLin[v.loudI] = shown, rms
 		v.loudI = (v.loudI + 1) % len(v.loud)
