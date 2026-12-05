@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -118,24 +117,32 @@ func (a *app) sideShown(n int) int {
 // sideMore is the sidebar's row under a group it lists only the first few
 // of, to the listener's page with them all.
 func (a *app) sideMore(c *ui.Context, n int, kind string) {
-	p := a.pal
 	label := fmt.Sprintf("查看全部 %d 个", n)
 	if kind == mineAlbums {
 		label = fmt.Sprintf("查看全部 %d 张", n)
 	}
-	b := ui.ButtonBase(c.Key("more")).Height(30).PaddingX(10).Gap(6).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
-	color := p.faint
-	if b.Hovered() {
-		b.Background(p.hover)
-		color = p.muted
-	}
-	b.Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(color).Grow(1)
-		ui.Icon(c, iconForward).Size(11, 11).TextColor(color)
-	})
-	if b.Clicked() {
+	if a.sideMoreButton(c, "more", label, label, iconForward).Clicked() {
 		a.openMine(kind)
 	}
+}
+
+func (a *app) sideMoreButton(c *ui.Context, key, label, words string, icon *ui.SVG) ui.Element {
+	p := a.pal
+	b := ui.ButtonBase(c.Key(key)).Height(30).PaddingX(10).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(label)
+	color := p.muted
+	bg := ui.Transparent
+	if b.Hovered() {
+		bg = p.hover
+		color = p.text
+	}
+	b.Background(b.AnimateColor("bg", bg, motionHover))
+	b.Children(func() {
+		ui.Text(c, words).FontSize(12).TextColor(color).Grow(1).MinWidth(0).SingleLine()
+		if icon != nil {
+			ui.Icon(c, icon).Size(11, 11).TextColor(color).Shrink(0)
+		}
+	})
+	return b
 }
 
 // mineQuery is what a search matches, in lower case.
@@ -281,27 +288,7 @@ func (a *app) foldHead(c *ui.Context, kind, title string, n, perRow int, order f
 		if searching || n <= perRow {
 			return
 		}
-		label := fmt.Sprintf("展开全部 %d", n)
-		if open {
-			label = "收起"
-		}
-		b := ui.ButtonBase(c.Key("fold")).Height(28).PaddingX(12).Gap(6).Radius(999).AlignItems(ui.Center).FocusRing(false).
-			Role(ui.RoleDisclosure).Label(label)
-		b.Expanded(open)
-		bg := p.hover
-		if b.Hovered() {
-			bg = p.press
-		}
-		b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
-		b.Children(func() {
-			ui.Text(c, label).FontSize(12.5).SingleLine()
-			turn := float32(0)
-			if open {
-				turn = 180
-			}
-			ui.Icon(c, iconDown).Size(12, 12).TextColor(p.muted).Rotate(b.AnimateTo("turn", turn, motionFast))
-		})
-		if b.Clicked() {
+		if a.foldButton(c, open, n) {
 			if v.open == nil {
 				v.open = map[string]bool{}
 			}
@@ -444,7 +431,7 @@ func (a *app) minePage(c *ui.Context, d *userData) {
 			al := &albums[i]
 			card := a.albumCard(c.Key(al.ID), al)
 			a.contextMenu(card, false, func() [][]menuAction {
-				return [][]menuAction{{{label: "取消收藏", do: func() { a.toggleAlbum(*al) }}}}
+				return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleAlbum(*al) }}}}
 			}, nil)
 		})
 	}
@@ -497,11 +484,11 @@ func (a *app) minePlaylistCard(c *ui.Context, pl *netease.Playlist, mine bool) {
 	card, clicked := a.coverCardOf(c.Key(pl.ID), pl.Name, pl.Cover(), pl.PlayCount, sub, func() { a.loadPlaylist(pl.ID, true) })
 	switch {
 	case mine && pl.SpecialType != 5:
-		a.contextMenu(card, false, func() [][]menuAction { return a.playlistMenu(pl) }, nil)
+		a.contextMenu(card, false, func() [][]menuAction { return a.playlistMenu(pl) }, a.playlistDetailsHead(pl))
 	case !mine:
 		a.contextMenu(card, false, func() [][]menuAction {
-			return [][]menuAction{{{label: "取消收藏", do: func() { a.toggleSaved(*pl) }}}}
-		}, nil)
+			return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleSaved(*pl) }}, a.shareAction(pl)}}
+		}, a.playlistDetailsHead(pl))
 	}
 	if clicked {
 		a.open(route{page: pagePlaylist, id: pl.ID})

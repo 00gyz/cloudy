@@ -108,6 +108,14 @@ func (a *app) toggleSaved(pl netease.Playlist) {
 // -1.
 func (a *app) setSaved(pl netease.Playlist, save bool, at int) int {
 	if loaded := a.playlists[pl.ID]; loaded != nil {
+		// Counted in among those who saved it, or out.
+		if a.isSaved(loaded) != save {
+			if save {
+				loaded.SubscribedCount++
+			} else if loaded.SubscribedCount > 0 {
+				loaded.SubscribedCount--
+			}
+		}
 		loaded.Subscribed = save
 	}
 	// A new slice, not shifting the one the sidebar may be listing.
@@ -482,9 +490,11 @@ func (a *app) deletePlaylistDialog(c *ui.Context) {
 
 // playlistMenu is what can be done with a playlist of the listener's.
 func (a *app) playlistMenu(pl *netease.Playlist) [][]menuAction {
+	look := append([]menuAction{{label: "重命名…", icon: iconRename, do: func() { a.startRename(pl) }}},
+		a.ownCoverActions(ownPlaylistKey(pl.ID), "")...)
 	return [][]menuAction{
-		{{label: "重命名…", do: func() { a.startRename(pl) }}},
-		a.ownCoverActions(ownPlaylistKey(pl.ID), ""),
-		{{label: "删除歌单…", do: func() { a.confirmDelete(pl) }}},
+		look,
+		{a.shareAction(pl)},
+		{{label: "删除歌单…", icon: iconTrash, danger: true, do: func() { a.confirmDelete(pl) }}},
 	}
 }

@@ -15,8 +15,10 @@ type moreState struct {
 		list ui.ListState
 		at   int // as app.queueAt
 	}
-	// draft is the comment being written in Now Playing.
-	draft commentDraft
+	// social is the comments of the album, playlist or podcast shown.
+	social pageSocial
+	// rowActs is the song whose row's buttons opened the menu open (#245).
+	rowActs int64
 	// numbers are the album places of NetEase songs whose copies lacked
 	// them, as songs kept before 1.2.13 do (album_numbers.go).
 	numbers numberCache
@@ -44,6 +46,8 @@ type moreState struct {
 	miniCoverAt    ui.Rect
 	miniCoverRound float32   // its corners
 	miniHoverAt    time.Time // when the pointer was last over the square
+	// miniMore is the mini window's panel, beside it (mini_more.go).
+	miniMore miniMore
 	// wiki is the 百科 of the song playing, for Now Playing.
 	wiki wikiState
 	// marquees are the titles that slide, by where they show.

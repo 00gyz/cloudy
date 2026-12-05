@@ -103,7 +103,7 @@ func (a *app) changed() {
 func (a *app) settingsPanel(c *ui.Context) {
 	w, h := c.Size()
 	ink := a.inkOn(false)
-	a.dialog(c, "settings", 0.3, &a.settingsView.open, func(panel ui.Element) {
+	a.settingsView.drawn = a.dialogProgress(c, "settings", 0.3, &a.settingsView.open, func(panel ui.Element, _ float32, _ bool) {
 		// It grows from the corner of who listens, whose row opens it.
 		panel.Width(min(940, w-48)).Height(max(h-72, 320)).TextColor(ink.text).Label("设置")
 		a.dialogPane(panel, 26, false)
@@ -285,6 +285,7 @@ type rowOpens struct {
 	toggle    func()
 	hovered   bool     // whether the pointer is over it
 	lit       ui.Color // its light under the pointer
+	at        ui.Rect  // where it is in the window, for what it opens to grow out of
 }
 
 func (k *settingsKit) match(texts ...string) bool {
@@ -917,6 +918,7 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 			}
 		})
 		a.outputRow(c, k.row)
+		a.exclusiveRow(k)
 	})
 	k.group("播放方式", func() {
 		k.row("单击歌曲时", "替换列表：播放这首歌所在的整个列表；插播：这首歌插到正在播放的歌后面马上播放，原来的列表不变。搜索结果里的歌总是插播，页头的「播放全部」总是替换列表", func() {
@@ -934,6 +936,9 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		}
 		a.sleepRow(c, sleepRow)
 		a.podcastSpeedRow(c, k.row)
+		k.row("标出副歌", "在进度条上用浅色标出副歌，鼠标停在上面显示时间。网易云没有标的歌，按歌词里重复的段落推测", func() {
+			k.toggle("chorus-marks", "在进度条上标出副歌", &s.ChorusMarks, false, nil)
+		})
 	})
 	if a.captionsShown() {
 		k.group("播客字幕", func() { a.captionSettings(k) })
@@ -980,7 +985,7 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 		// One row for where the accent comes from: a color of ours, the
 		// desktop's, the cover's or one of the listener's own, a swatch
 		// each, the one chosen ringed.
-		k.row("主题色", "窗口和侧栏的底色、按钮与高亮都跟着它；也可以跟随 Windows 主题色、当前歌曲的封面，或自己调一个颜色", func() {
+		k.row("主题色", "窗口和侧栏的底色、按钮与高亮都跟着它；也可以"+onSystem("跟随", "主题色")+"、当前歌曲的封面，或自己调一个颜色", func() {
 			dark := c.Theme().Dark
 			base := paletteFor(c.Theme())
 			cover := s.AccentCover
@@ -1001,7 +1006,7 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 					if a.sysAccent != "" {
 						sys = accentFor(ui.Hex(a.sysAccent), dark)
 					}
-					if a.accentSwatch(c.Key("accent-system"), ink, "跟随 Windows 主题色", !cover && s.Accent == accentSystem, func(b ui.Element) {
+					if a.accentSwatch(c.Key("accent-system"), ink, onSystem("跟随", "主题色"), !cover && s.Accent == accentSystem, func(b ui.Element) {
 						b.Background(sys).Center().Children(func() { ui.Icon(c, iconMonitor).Size(11, 11).TextColor(white) })
 					}) {
 						s.Accent, s.AccentCover = accentSystem, false
@@ -1308,7 +1313,7 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 	})
 	k.group("启动", func() {
 		login := a.openAtLogin()
-		k.row("开机时启动", "登录 Windows 后自动打开 Cloudy", func() {
+		k.row("开机时启动", onSystem("登录", "后自动打开 Cloudy"), func() {
 			on := login
 			if settingSwitch(k.c.Key("open-at-login"), &on).Label("开机时启动").Changed() {
 				a.setOpenAtLogin(on)
